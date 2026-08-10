@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 import discord
-from discord import app_commands
 from discord.ext import commands
 
 from autoeditbot.config import Settings, get_settings
@@ -14,50 +14,47 @@ from autoeditbot.media.operations import OperationError
 
 log = logging.getLogger(__name__)
 
-EXTENSIONS = ("autoeditbot.cogs.edit", "autoeditbot.cogs.tools")
+EXTENSIONS = (
+    "autoeditbot.cogs.edit",
+    "autoeditbot.cogs.filters",
+    "autoeditbot.cogs.tools",
+)
 
-
-class ErrorReportingTree(app_commands.CommandTree):
-    """Turns command failures into a readable Discord reply instead of a silent traceback."""
-
-    async def on_error(
-        self, interaction: discord.Interaction, error: app_commands.AppCommandError
-    ) -> None:
-        original = getattr(error, "original", error)
-        if isinstance(original, OperationError):
-            message = str(original)
-        else:
-            log.exception("Command %s failed", interaction.command, exc_info=original)
-            message = "Something went wrong running that command."
-        if interaction.response.is_done():
-            await interaction.followup.send(message)
-        else:
-            await interaction.response.send_message(message, ephemeral=True)
+PREFIXES = ("autoeditbot ", "aeb ")
 
 
 class AutoEditBot(commands.Bot):
     def __init__(self, settings: Settings | None = None) -> None:
+        intents = discord.Intents.default()
+        intents.message_content = True
         super().__init__(
-            command_prefix="!autoedit ",
-            intents=discord.Intents.default(),
-            tree_cls=ErrorReportingTree,
+            command_prefix=commands.when_mentioned_or(*PREFIXES),
+            intents=intents,
+            case_insensitive=True,
+            help_command=commands.DefaultHelpCommand(no_category="Commands"),
         )
         self.settings = settings or get_settings()
 
     async def setup_hook(self) -> None:
         for extension in EXTENSIONS:
             await self.load_extension(extension)
-        if self.settings.dev_guild_id:
-            guild = discord.Object(id=self.settings.dev_guild_id)
-            self.tree.copy_global_to(guild=guild)
-            await self.tree.sync(guild=guild)
-            log.info("Synced commands to dev guild %s", self.settings.dev_guild_id)
-        else:
-            await self.tree.sync()
-            log.info("Synced global commands")
 
     async def on_ready(self) -> None:
-        log.info("Logged in as %s", self.user)
+        log.info("Logged in as %s, prefixes: %s", self.user, ", ".join(PREFIXES))
+
+    async def on_command_error(
+        self, context: commands.Context[Any], exception: commands.CommandError
+    ) -> None:
+        original = getattr(exception, "original", exception)
+        if isinstance(original, OperationError):
+            await context.reply(str(original))
+        elif isinstance(exception, commands.UserInputError):
+            await context.reply(f"{exception}\nTry `aeb help {context.invoked_with}`.")
+        elif isinstance(exception, commands.CommandNotFound):
+            return
+        else:
+            log.exception("Command %s failed", context.command, exc_info=original)
+            await context.reply("Something went wrong running that command.")
 
 
 def run() -> None:
@@ -72,4 +69,9 @@ def run() -> None:
     except discord.LoginFailure as error:
         raise SystemExit(
             "DISCORD_TOKEN was rejected by Discord, check it has not been reset"
+        ) from error
+    except discord.PrivilegedIntentsRequired as error:
+        raise SystemExit(
+            "Enable the Message Content Intent for this bot in the Discord Developer Portal "
+            "(Bot -> Privileged Gateway Intents), otherwise it cannot read commands"
         ) from error

@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -136,3 +137,80 @@ def test_waveform_args_bounds() -> None:
     assert "showwavespic=s=1280x320" in " ".join(ops.waveform_args(SOURCE, Path("out.png")))
     with pytest.raises(ops.OperationError):
         ops.waveform_args(SOURCE, Path("out.png"), width=10, height=10)
+
+
+@pytest.mark.parametrize("factor", [0.24, 4.1, 0])
+def test_pitch_factor_rejects_extremes(factor: float) -> None:
+    with pytest.raises(ops.OperationError):
+        ops.pitch_factor_args(SOURCE, DEST, factor)
+
+
+def test_pitch_factor_resamples_around_the_default_rate() -> None:
+    chain = ops.pitch_factor_args(SOURCE, DEST, 2.0)[
+        ops.pitch_factor_args(SOURCE, DEST, 2.0).index("-af") + 1
+    ]
+    assert chain == f"asetrate={ops.DEFAULT_SAMPLE_RATE * 2},aresample={ops.DEFAULT_SAMPLE_RATE}"
+
+
+def test_pitch_transition_interpolates_between_the_two_factors() -> None:
+    args = ops.pitch_transition_args(SOURCE, DEST, 1.0, 2.0, duration=8, steps=5)
+    graph = args[args.index("-filter_complex") + 1]
+    rates = [int(value) for value in re.findall(r"asetrate=(\d+)", graph)]
+    assert rates == sorted(rates)
+    assert rates[0] == ops.DEFAULT_SAMPLE_RATE
+    assert rates[-1] == ops.DEFAULT_SAMPLE_RATE * 2
+    assert graph.count("atrim") == 5
+    assert "concat=n=5:v=0:a=1[out]" in graph
+
+
+def test_pitch_transition_slices_cover_the_whole_track() -> None:
+    args = ops.pitch_transition_args(SOURCE, DEST, 1.0, 1.5, duration=10, steps=4)
+    graph = args[args.index("-filter_complex") + 1]
+    bounds = [float(value) for value in re.findall(r"atrim=start=([\d.]+)", graph)]
+    ends = [float(value) for value in re.findall(r":end=([\d.]+)", graph)]
+    assert bounds == pytest.approx([0.0, 2.5, 5.0, 7.5])
+    assert ends[-1] == pytest.approx(10.0)
+
+
+def test_pitch_transition_rejects_a_zero_length_track() -> None:
+    with pytest.raises(ops.OperationError):
+        ops.pitch_transition_args(SOURCE, DEST, 1.0, 2.0, duration=0)
+
+
+@pytest.mark.parametrize(
+    ("builder", "expected"),
+    [(ops.treble_args, "treble=g=6"), (ops.bass_args, "bass=g=6")],
+)
+def test_eq_filters(builder: object, expected: str) -> None:
+    args = builder(SOURCE, DEST, 6)  # type: ignore[operator]
+    assert args[args.index("-af") + 1] == expected
+
+
+@pytest.mark.parametrize("builder", [ops.treble_args, ops.bass_args])
+def test_eq_filters_reject_absurd_gain(builder: object) -> None:
+    with pytest.raises(ops.OperationError):
+        builder(SOURCE, DEST, 40)  # type: ignore[operator]
+
+
+def test_echo_args() -> None:
+    args = ops.echo_args(SOURCE, DEST, 350, 0.6)
+    assert args[args.index("-af") + 1] == "aecho=0.8:0.88:350:0.6"
+
+
+@pytest.mark.parametrize(("delay", "decay"), [(0, 0.5), (6000, 0.5), (500, 0), (500, 1.5)])
+def test_echo_rejects_bad_parameters(delay: float, decay: float) -> None:
+    with pytest.raises(ops.OperationError):
+        ops.echo_args(SOURCE, DEST, delay, decay)
+
+
+def test_earrape_gains_then_crushes() -> None:
+    chain = ops.earrape_args(SOURCE, DEST, 30)
+    audio_filter = chain[chain.index("-af") + 1]
+    assert audio_filter.startswith("volume=30dB,")
+    assert "acrusher=" in audio_filter
+
+
+@pytest.mark.parametrize("gain", [5, 80])
+def test_earrape_rejects_gain_outside_the_band(gain: float) -> None:
+    with pytest.raises(ops.OperationError):
+        ops.earrape_args(SOURCE, DEST, gain)
