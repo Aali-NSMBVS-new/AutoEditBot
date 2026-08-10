@@ -13,6 +13,8 @@ from autoeditbot.media.ffmpeg import run_ffmpeg
 
 _TIMECODE = re.compile(r"^(?:(?:(\d+):)?(\d{1,2}):)?(\d{1,2}(?:\.\d+)?)$")
 
+DEFAULT_SAMPLE_RATE = 44100
+
 #: Encoder and default bitrate used for each supported output container.
 CODECS: dict[str, tuple[str, str | None]] = {
     ".mp3": ("libmp3lame", "192k"),
@@ -108,7 +110,7 @@ def speed_args(source: Path, destination: Path, factor: float) -> list[str]:
 
 
 def pitch_args(
-    source: Path, destination: Path, semitones: float, sample_rate: int = 44100
+    source: Path, destination: Path, semitones: float, sample_rate: int = DEFAULT_SAMPLE_RATE
 ) -> list[str]:
     """Shift pitch without changing duration: resample, then undo the tempo change."""
     if not -24 <= semitones <= 24:
@@ -129,12 +131,18 @@ def volume_args(source: Path, destination: Path, gain_db: float) -> list[str]:
 
 
 def normalize_args(
-    source: Path, destination: Path, target_lufs: float = -16.0, true_peak: float = -1.5
+    source: Path,
+    destination: Path,
+    target_lufs: float = -16.0,
+    true_peak: float = -1.5,
+    sample_rate: int | None = None,
 ) -> list[str]:
+    """Loudness-normalise, resampling back down: loudnorm always outputs 192 kHz."""
     if not -70 <= target_lufs <= -5:
         raise OperationError("target loudness must be between -70 and -5 LUFS")
     loudnorm = f"loudnorm=I={target_lufs}:LRA=11:TP={true_peak}"
-    return _filter_args(source, destination, loudnorm)
+    args = _filter_args(source, destination, loudnorm)
+    return [*args[:-1], "-ar", str(sample_rate or DEFAULT_SAMPLE_RATE), args[-1]]
 
 
 def fade_args(
@@ -168,12 +176,21 @@ def reverse_args(source: Path, destination: Path) -> list[str]:
     return _filter_args(source, destination, "areverse")
 
 
-def concat_args(sources: list[Path], destination: Path, crossfade: float = 0.0) -> list[str]:
+def concat_args(
+    sources: list[Path],
+    destination: Path,
+    crossfade: float = 0.0,
+    shortest_track: float | None = None,
+) -> list[str]:
     """Concatenate tracks, resampling them to a common format first."""
     if len(sources) < 2:
         raise OperationError("concat needs at least two tracks")
     if crossfade < 0:
         raise OperationError("crossfade cannot be negative")
+    if shortest_track is not None and crossfade >= shortest_track:
+        raise OperationError(
+            f"crossfade of {crossfade:g}s is longer than the shortest track ({shortest_track:.1f}s)"
+        )
     inputs: list[str] = []
     chains: list[str] = []
     for index, source in enumerate(sources):
@@ -240,8 +257,10 @@ async def change_volume(source: Path, destination: Path, gain_db: float) -> Path
     return destination
 
 
-async def normalize(source: Path, destination: Path, target_lufs: float) -> Path:
-    await run_ffmpeg(normalize_args(source, destination, target_lufs))
+async def normalize(
+    source: Path, destination: Path, target_lufs: float, sample_rate: int | None = None
+) -> Path:
+    await run_ffmpeg(normalize_args(source, destination, target_lufs, sample_rate=sample_rate))
     return destination
 
 
@@ -267,8 +286,13 @@ async def reverse(source: Path, destination: Path) -> Path:
     return destination
 
 
-async def concat(sources: list[Path], destination: Path, crossfade: float = 0.0) -> Path:
-    await run_ffmpeg(concat_args(sources, destination, crossfade))
+async def concat(
+    sources: list[Path],
+    destination: Path,
+    crossfade: float = 0.0,
+    shortest_track: float | None = None,
+) -> Path:
+    await run_ffmpeg(concat_args(sources, destination, crossfade, shortest_track))
     return destination
 
 

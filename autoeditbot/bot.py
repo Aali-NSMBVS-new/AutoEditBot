@@ -67,4 +67,9 @@ def run() -> None:
         raise SystemExit("DISCORD_TOKEN is not set, copy .env.example to .env and fill it in")
     if not binaries_available():
         raise SystemExit("ffmpeg and ffprobe must be installed and on PATH")
-    AutoEditBot(settings).run(settings.discord_token, log_handler=None)
+    try:
+        AutoEditBot(settings).run(settings.discord_token, log_handler=None)
+    except discord.LoginFailure as error:
+        raise SystemExit(
+            "DISCORD_TOKEN was rejected by Discord, check it has not been reset"
+        ) from error

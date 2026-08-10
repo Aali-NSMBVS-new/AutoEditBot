@@ -78,9 +78,19 @@ def test_pitch_args_rejects_out_of_range() -> None:
         ops.pitch_args(SOURCE, DEST, 30)
 
 
-def test_volume_and_normalize_filters() -> None:
+def test_volume_filter() -> None:
     assert "volume=-6.0dB" in ops.volume_args(SOURCE, DEST, -6.0)
-    assert "loudnorm=I=-16.0:LRA=11:TP=-1.5" in ops.normalize_args(SOURCE, DEST)
+
+
+def test_normalize_resamples_back_to_the_source_rate() -> None:
+    args = ops.normalize_args(SOURCE, DEST, sample_rate=48000)
+    assert args[args.index("-af") + 1] == "loudnorm=I=-16.0:LRA=11:TP=-1.5"
+    assert args[args.index("-ar") + 1] == "48000"
+
+
+def test_normalize_falls_back_to_a_default_rate() -> None:
+    args = ops.normalize_args(SOURCE, DEST, sample_rate=None)
+    assert args[args.index("-ar") + 1] == str(ops.DEFAULT_SAMPLE_RATE)
 
 
 def test_fade_args_places_fade_out_at_the_end() -> None:
@@ -113,6 +123,13 @@ def test_concat_args_hard_cut_and_crossfade() -> None:
 def test_concat_args_needs_two_tracks() -> None:
     with pytest.raises(ops.OperationError):
         ops.concat_args([Path("a.mp3")], DEST)
+
+
+def test_concat_args_rejects_crossfade_longer_than_shortest_track() -> None:
+    sources = [Path("a.mp3"), Path("b.mp3")]
+    with pytest.raises(ops.OperationError, match="shortest track"):
+        ops.concat_args(sources, DEST, crossfade=8, shortest_track=5)
+    assert ops.concat_args(sources, DEST, crossfade=2, shortest_track=5)
 
 
 def test_waveform_args_bounds() -> None:

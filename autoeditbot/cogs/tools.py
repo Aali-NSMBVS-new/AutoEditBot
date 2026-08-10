@@ -45,7 +45,8 @@ class ToolsCog(commands.Cog):
         extras = [item for item in (second, third, fourth, fifth) if item is not None]
 
         async def worker(paths: list[Path], destination: Path, info: MediaInfo) -> str | None:
-            await ops.concat(paths, destination, crossfade)
+            durations = [(await probe(path)).duration for path in paths]
+            await ops.concat(paths, destination, crossfade, min(durations))
             return f"{len(paths)} tracks"
 
         suffix = format.value if format else ".mp3"

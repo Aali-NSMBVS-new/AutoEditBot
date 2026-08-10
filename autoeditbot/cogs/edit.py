@@ -129,7 +129,7 @@ class EditCog(commands.Cog):
         format: app_commands.Choice[str] | None = None,
     ) -> None:
         async def worker(paths: list[Path], destination: Path, info: MediaInfo) -> str | None:
-            await ops.normalize(paths[0], destination, target_lufs)
+            await ops.normalize(paths[0], destination, target_lufs, info.sample_rate)
             return f"{target_lufs:g} LUFS"
 
         await run_media_job(

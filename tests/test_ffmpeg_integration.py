@@ -81,6 +81,15 @@ async def test_fade_and_normalize_run(tone: Path, tmp_path: Path) -> None:
     assert normalized.stat().st_size > 0
 
 
+@pytest.mark.parametrize("suffix", [".wav", ".ogg", ".flac", ".mp3"])
+async def test_normalize_keeps_the_source_sample_rate(
+    tone: Path, tmp_path: Path, suffix: str
+) -> None:
+    out = tmp_path / f"normalized{suffix}"
+    await ops.normalize(tone, out, -16.0, sample_rate=44100)
+    assert (await probe(out)).sample_rate == 44100
+
+
 async def test_concat_sums_durations(tone: Path, tmp_path: Path) -> None:
     out = tmp_path / "joined.mp3"
     await ops.concat([tone, tone], out)
