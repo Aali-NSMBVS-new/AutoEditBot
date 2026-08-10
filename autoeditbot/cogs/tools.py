@@ -1,69 +1,65 @@
-"""Slash commands that combine tracks or analyse them."""
+"""Commands that combine tracks or analyse them."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import discord
-from discord import app_commands
 from discord.ext import commands
 
 from autoeditbot.config import get_settings
+from autoeditbot.converters import optional_format, output_suffix
 from autoeditbot.media import operations as ops
 from autoeditbot.media import silence
 from autoeditbot.media.ffmpeg import MediaInfo, probe
-from autoeditbot.pipeline import download, run_media_job
+from autoeditbot.pipeline import collect_attachments, download, run_media_job
 from autoeditbot.utils.files import human_size, workspace
 
+MAX_CONCAT_INPUTS = 5
 
-class ToolsCog(commands.Cog):
+
+def _first_name(ctx: commands.Context[commands.Bot]) -> str:
+    attachments = collect_attachments(ctx.message)
+    return attachments[0].filename if attachments else "audio.mp3"
+
+
+class ToolsCog(commands.Cog, name="Tools"):
     """Joining, silence trimming, waveforms and file inspection."""
 
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
 
-    @app_commands.command(description="Join up to five tracks into one file")
-    @app_commands.describe(
-        first="First track",
-        second="Second track",
-        crossfade="Seconds of crossfade between tracks (0 for a hard cut)",
-    )
-    @app_commands.choices(
-        format=[app_commands.Choice(name=s.lstrip("."), value=s) for s in ops.CODECS]
+    @commands.command(
+        aliases=["join"],
+        help="Join every attached track, in order: concat [crossfade] [format]",
     )
     async def concat(
         self,
-        interaction: discord.Interaction,
-        first: discord.Attachment,
-        second: discord.Attachment,
-        third: discord.Attachment | None = None,
-        fourth: discord.Attachment | None = None,
-        fifth: discord.Attachment | None = None,
+        ctx: commands.Context[commands.Bot],
         crossfade: float = 0.0,
-        format: app_commands.Choice[str] | None = None,
+        format: str | None = optional_format(),
     ) -> None:
-        extras = [item for item in (second, third, fourth, fifth) if item is not None]
-
         async def worker(paths: list[Path], destination: Path, info: MediaInfo) -> str | None:
             durations = [(await probe(path)).duration for path in paths]
             await ops.concat(paths, destination, crossfade, min(durations))
             return f"{len(paths)} tracks"
 
-        suffix = format.value if format else ".mp3"
-        await run_media_job(interaction, first, "joined", suffix, worker, extra_inputs=extras)
+        await run_media_job(
+            ctx,
+            "joined",
+            format or ".mp3",
+            worker,
+            min_inputs=2,
+            max_inputs=MAX_CONCAT_INPUTS,
+        )
 
-    @app_commands.command(description="Automatically cut out silent gaps")
-    @app_commands.describe(
-        audio="Audio file",
-        threshold_db="Anything quieter than this counts as silence (default -35)",
-        min_silence="How long a gap must be before it is cut, in seconds",
-        padding="Seconds of breathing room kept around each cut",
+    @commands.command(
+        aliases=["desilence"],
+        help="Cut silent gaps: removesilence [threshold_db] [min_silence] [padding]",
     )
-    @app_commands.rename(threshold_db="threshold")
-    async def desilence(
+    async def removesilence(
         self,
-        interaction: discord.Interaction,
-        audio: discord.Attachment,
+        ctx: commands.Context[commands.Bot],
         threshold_db: float = -35.0,
         min_silence: float = 0.6,
         padding: float = 0.15,
@@ -76,45 +72,39 @@ class ToolsCog(commands.Cog):
             removed = max(info.duration - kept, 0.0)
             return f"removed {removed:.1f}s of silence across {len(segments)} segments"
 
-        suffix = Path(audio.filename).suffix.lower()
-        await run_media_job(
-            interaction,
-            audio,
-            "desilenced",
-            suffix if suffix in ops.CODECS else ".mp3",
-            worker,
-        )
+        await run_media_job(ctx, "desilenced", output_suffix(_first_name(ctx), None), worker)
 
-    @app_commands.command(description="Render a waveform image of a track")
-    @app_commands.describe(audio="Audio file", width="Image width", height="Image height")
+    @commands.command(help="Render a waveform image: waveform [width] [height]")
     async def waveform(
-        self,
-        interaction: discord.Interaction,
-        audio: discord.Attachment,
-        width: int = 1280,
-        height: int = 320,
+        self, ctx: commands.Context[commands.Bot], width: int = 1280, height: int = 320
     ) -> None:
         async def worker(paths: list[Path], destination: Path, info: MediaInfo) -> str | None:
             await ops.waveform(paths[0], destination, width, height)
             return None
 
-        await run_media_job(interaction, audio, "waveform", ".png", worker)
+        await run_media_job(ctx, "waveform", ".png", worker)
 
-    @app_commands.command(description="Show duration, codec and other details of a track")
-    @app_commands.describe(audio="Audio file")
-    async def info(self, interaction: discord.Interaction, audio: discord.Attachment) -> None:
-        await interaction.response.defer(thinking=True)
-        with workspace(get_settings().work_dir) as directory:
-            path = await download(audio, directory)
-            media = await probe(path)
+    @commands.command(help="Show duration, codec, sample rate and channels")
+    async def info(self, ctx: commands.Context[commands.Bot]) -> None:
+        attachments = collect_attachments(ctx.message)
+        if not attachments:
+            await ctx.reply(
+                "Attach an audio file to your message (or reply to a message with one)."
+            )
+            return
 
-        embed = discord.Embed(title=audio.filename, colour=discord.Colour.blurple())
+        async with ctx.typing():
+            with workspace(get_settings().work_dir) as directory:
+                path = await download(attachments[0], directory)
+                media = await probe(path)
+
+        embed = discord.Embed(title=attachments[0].filename, colour=discord.Colour.blurple())
         embed.add_field(name="Duration", value=ops.format_timecode(media.duration))
         embed.add_field(name="Size", value=human_size(media.size_bytes))
         embed.add_field(name="Codec", value=media.codec or "unknown")
         embed.add_field(name="Sample rate", value=f"{media.sample_rate or '?'} Hz")
         embed.add_field(name="Channels", value=str(media.channels or "?"))
-        await interaction.followup.send(embed=embed)
+        await ctx.reply(embed=embed)
 
 
 async def setup(bot: commands.Bot) -> None:
