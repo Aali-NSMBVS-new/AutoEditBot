@@ -13,6 +13,8 @@ from autoeditbot.media.ffmpeg import run_ffmpeg
 
 _TIMECODE = re.compile(r"^(?:(?:(\d+):)?(\d{1,2}):)?(\d{1,2}(?:\.\d+)?)$")
 
+DEFAULT_SAMPLE_RATE = 44100
+
 #: Encoder and default bitrate used for each supported output container.
 CODECS: dict[str, tuple[str, str | None]] = {
     ".mp3": ("libmp3lame", "192k"),
@@ -108,7 +110,7 @@ def speed_args(source: Path, destination: Path, factor: float) -> list[str]:
 
 
 def pitch_args(
-    source: Path, destination: Path, semitones: float, sample_rate: int = 44100
+    source: Path, destination: Path, semitones: float, sample_rate: int = DEFAULT_SAMPLE_RATE
 ) -> list[str]:
     """Shift pitch without changing duration: resample, then undo the tempo change."""
     if not -24 <= semitones <= 24:
@@ -122,6 +124,92 @@ def pitch_args(
     return _filter_args(source, destination, ",".join(filters))
 
 
+def pitch_factor_args(
+    source: Path, destination: Path, factor: float, sample_rate: int = DEFAULT_SAMPLE_RATE
+) -> list[str]:
+    """Tape-style pitch shift: resampling moves pitch and tempo together."""
+    if not 0.25 <= factor <= 4:
+        raise OperationError("pitch factor must be between 0.25 and 4")
+    filters = [f"asetrate={int(sample_rate * factor)}", f"aresample={sample_rate}"]
+    return _filter_args(source, destination, ",".join(filters))
+
+
+def pitch_transition_args(
+    source: Path,
+    destination: Path,
+    start_factor: float,
+    end_factor: float,
+    duration: float,
+    steps: int = 16,
+    sample_rate: int = DEFAULT_SAMPLE_RATE,
+) -> list[str]:
+    """Slide the pitch from one factor to another.
+
+    ffmpeg cannot ramp ``asetrate`` continuously, so the track is cut into ``steps`` slices,
+    each resampled at its own interpolated factor, then concatenated back together.
+    """
+    for factor in (start_factor, end_factor):
+        if not 0.25 <= factor <= 4:
+            raise OperationError("pitch factors must be between 0.25 and 4")
+    if duration <= 0:
+        raise OperationError("cannot pitch-slide a zero-length track")
+    if not 2 <= steps <= 64:
+        raise OperationError("steps must be between 2 and 64")
+
+    slice_length = duration / steps
+    chains: list[str] = []
+    for index in range(steps):
+        progress = index / (steps - 1)
+        factor = start_factor + (end_factor - start_factor) * progress
+        start = index * slice_length
+        chains.append(
+            f"[0:a]atrim=start={start:.4f}:end={start + slice_length:.4f},asetpts=PTS-STARTPTS,"
+            f"asetrate={int(sample_rate * factor)},aresample={sample_rate}[p{index}]"
+        )
+    labels = "".join(f"[p{index}]" for index in range(steps))
+    chains.append(f"{labels}concat=n={steps}:v=0:a=1[out]")
+    return [
+        "-i",
+        str(source),
+        "-filter_complex",
+        ";".join(chains),
+        "-map",
+        "[out]",
+        *encode_args(destination),
+        str(destination),
+    ]
+
+
+def treble_args(source: Path, destination: Path, gain_db: float) -> list[str]:
+    if not -30 <= gain_db <= 30:
+        raise OperationError("treble gain must be between -30 and 30 dB")
+    return _filter_args(source, destination, f"treble=g={gain_db}")
+
+
+def bass_args(source: Path, destination: Path, gain_db: float) -> list[str]:
+    if not -30 <= gain_db <= 30:
+        raise OperationError("bass gain must be between -30 and 30 dB")
+    return _filter_args(source, destination, f"bass=g={gain_db}")
+
+
+def echo_args(
+    source: Path, destination: Path, delay_ms: float = 500, decay: float = 0.5
+) -> list[str]:
+    if not 1 <= delay_ms <= 5000:
+        raise OperationError("echo delay must be between 1 and 5000 ms")
+    if not 0 < decay <= 1:
+        raise OperationError("echo decay must be between 0 and 1")
+    return _filter_args(source, destination, f"aecho=0.8:0.88:{delay_ms:g}:{decay:g}")
+
+
+def earrape_args(source: Path, destination: Path, gain_db: float = 30.0) -> list[str]:
+    """Deliberately destroy the audio: massive gain into a bit crusher."""
+    if not 10 <= gain_db <= 60:
+        raise OperationError("earrape gain must be between 10 and 60 dB")
+    filters = f"volume={gain_db}dB,acrusher=level_in=1:level_out=1:bits=4:mode=log:aa=1"
+    return _filter_args(source, destination, filters)
+
+
 def volume_args(source: Path, destination: Path, gain_db: float) -> list[str]:
     if not -60 <= gain_db <= 30:
         raise OperationError("gain must be between -60 and 30 dB")
@@ -129,12 +217,18 @@ def volume_args(source: Path, destination: Path, gain_db: float) -> list[str]:
 
 
 def normalize_args(
-    source: Path, destination: Path, target_lufs: float = -16.0, true_peak: float = -1.5
+    source: Path,
+    destination: Path,
+    target_lufs: float = -16.0,
+    true_peak: float = -1.5,
+    sample_rate: int | None = None,
 ) -> list[str]:
+    """Loudness-normalise, resampling back down: loudnorm always outputs 192 kHz."""
     if not -70 <= target_lufs <= -5:
         raise OperationError("target loudness must be between -70 and -5 LUFS")
     loudnorm = f"loudnorm=I={target_lufs}:LRA=11:TP={true_peak}"
-    return _filter_args(source, destination, loudnorm)
+    args = _filter_args(source, destination, loudnorm)
+    return [*args[:-1], "-ar", str(sample_rate or DEFAULT_SAMPLE_RATE), args[-1]]
 
 
 def fade_args(
@@ -168,12 +262,21 @@ def reverse_args(source: Path, destination: Path) -> list[str]:
     return _filter_args(source, destination, "areverse")
 
 
-def concat_args(sources: list[Path], destination: Path, crossfade: float = 0.0) -> list[str]:
+def concat_args(
+    sources: list[Path],
+    destination: Path,
+    crossfade: float = 0.0,
+    shortest_track: float | None = None,
+) -> list[str]:
     """Concatenate tracks, resampling them to a common format first."""
     if len(sources) < 2:
         raise OperationError("concat needs at least two tracks")
     if crossfade < 0:
         raise OperationError("crossfade cannot be negative")
+    if shortest_track is not None and crossfade >= shortest_track:
+        raise OperationError(
+            f"crossfade of {crossfade:g}s is longer than the shortest track ({shortest_track:.1f}s)"
+        )
     inputs: list[str] = []
     chains: list[str] = []
     for index, source in enumerate(sources):
@@ -235,13 +338,47 @@ async def shift_pitch(source: Path, destination: Path, semitones: float) -> Path
     return destination
 
 
+async def shift_pitch_factor(source: Path, destination: Path, factor: float) -> Path:
+    await run_ffmpeg(pitch_factor_args(source, destination, factor))
+    return destination
+
+
+async def pitch_transition(
+    source: Path, destination: Path, start_factor: float, end_factor: float, duration: float
+) -> Path:
+    await run_ffmpeg(pitch_transition_args(source, destination, start_factor, end_factor, duration))
+    return destination
+
+
+async def treble(source: Path, destination: Path, gain_db: float) -> Path:
+    await run_ffmpeg(treble_args(source, destination, gain_db))
+    return destination
+
+
+async def bass(source: Path, destination: Path, gain_db: float) -> Path:
+    await run_ffmpeg(bass_args(source, destination, gain_db))
+    return destination
+
+
+async def echo(source: Path, destination: Path, delay_ms: float, decay: float) -> Path:
+    await run_ffmpeg(echo_args(source, destination, delay_ms, decay))
+    return destination
+
+
+async def earrape(source: Path, destination: Path, gain_db: float) -> Path:
+    await run_ffmpeg(earrape_args(source, destination, gain_db))
+    return destination
+
+
 async def change_volume(source: Path, destination: Path, gain_db: float) -> Path:
     await run_ffmpeg(volume_args(source, destination, gain_db))
     return destination
 
 
-async def normalize(source: Path, destination: Path, target_lufs: float) -> Path:
-    await run_ffmpeg(normalize_args(source, destination, target_lufs))
+async def normalize(
+    source: Path, destination: Path, target_lufs: float, sample_rate: int | None = None
+) -> Path:
+    await run_ffmpeg(normalize_args(source, destination, target_lufs, sample_rate=sample_rate))
     return destination
 
 
@@ -267,8 +404,13 @@ async def reverse(source: Path, destination: Path) -> Path:
     return destination
 
 
-async def concat(sources: list[Path], destination: Path, crossfade: float = 0.0) -> Path:
-    await run_ffmpeg(concat_args(sources, destination, crossfade))
+async def concat(
+    sources: list[Path],
+    destination: Path,
+    crossfade: float = 0.0,
+    shortest_track: float | None = None,
+) -> Path:
+    await run_ffmpeg(concat_args(sources, destination, crossfade, shortest_track))
     return destination
 
 

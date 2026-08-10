@@ -1,26 +1,59 @@
 # AutoEditBot
 
-A Discord bot that edits audio. Attach a file to a slash command and the bot sends the edited
-track back in the channel. Everything runs through `ffmpeg`, so no audio ever leaves your host.
+A Discord bot that edits audio. Attach a file to a message, prefix it with a command, and the bot
+replies with the edited track. Everything runs through `ffmpeg`, so no audio ever leaves your host.
+
+Commands are prefixed with **`autoeditbot `** or **`aeb `** (mentioning the bot works too), and are
+case-insensitive:
+
+```
+aeb trim 0:10 0:25
+aeb pitch 1.25 wav
+autoeditbot echo 350 0.6
+```
+
+You can also reply to a message that has the audio attached instead of re-uploading it.
+`aeb help` lists everything; `aeb help <command>` explains one.
 
 ## Commands
 
+### Editing
+
 | Command | What it does |
 | --- | --- |
-| `/trim audio start end [format]` | Cut a section out of a track (`ss`, `mm:ss` or `hh:mm:ss`) |
-| `/speed audio factor [format]` | Speed up or slow down without changing pitch |
-| `/pitch audio semitones [format]` | Shift pitch while keeping the original length |
-| `/volume audio gain_db [format]` | Apply a gain in decibels |
-| `/normalize audio [target_lufs] [format]` | Loudness-normalise (EBU R128, default −16 LUFS) |
-| `/fade audio [fade_in] [fade_out] [format]` | Fade in and/or out |
-| `/convert audio format [bitrate]` | Convert between mp3, m4a, ogg, opus, wav and flac |
-| `/denoise audio [strength] [format]` | Reduce background noise |
-| `/reverse audio [format]` | Play the track backwards |
-| `/concat first second [third…] [crossfade] [format]` | Join up to five tracks, optionally crossfaded |
-| `/desilence audio [threshold] [min_silence] [padding]` | Automatically cut silent gaps |
-| `/waveform audio [width] [height]` | Render a waveform PNG |
-| `/info audio` | Duration, codec, sample rate and channel count |
+| `trim <start> <end> [format]` | Cut a section out (`ss`, `mm:ss` or `hh:mm:ss`) |
+| `speed <factor> [format]` — aliases `preservedpitch`, `pp` | Change tempo, pitch untouched |
+| `pitch <factor> [format]` | Tape-style pitch shift; speed follows the pitch |
+| `pitchtransition <from> <to> [format]` — alias `pitchtrans` | Slide the pitch across the track |
+| `pitchsemitones <n> [format]` — alias `semitones` | Pitch shift in semitones, length preserved |
+| `volume <gain_db> [format]` | Apply a gain in decibels |
+| `normalize [target_lufs] [format]` | Loudness-normalise (EBU R128, default −16 LUFS) |
+| `fade <in> <out> [format]` | Fade both ends |
+| `fadein [seconds] [format]` | Fade the start in |
+| `fadeout [seconds] [format]` | Fade the end out |
+| `convert <format> [bitrate]` | Convert between mp3, m4a, ogg, opus, wav and flac |
+| `denoise [strength] [format]` | Reduce background noise |
+| `reverse [format]` — alias `rev` | Play the track backwards |
 
+### Filters
+
+| Command | What it does |
+| --- | --- |
+| `treble [gain_db] [format]` | Boost or cut the highs |
+| `bass [gain_db] [format]` | Boost or cut the lows |
+| `echo [delay_ms] [decay] [format]` | Add an echo |
+| `earrape [gain_db] [format]` | Massive gain into a bit crusher, on purpose |
+
+### Tools
+
+| Command | What it does |
+| --- | --- |
+| `concat [crossfade] [format]` — alias `join` | Join up to five attached tracks, optionally crossfaded |
+| `removesilence [threshold_db] [min_silence] [padding]` — alias `desilence` | Cut silent gaps |
+| `waveform [width] [height]` | Render a waveform PNG |
+| `info` | Duration, codec, sample rate and channel count |
+
+`[format]` is any of `mp3`, `m4a`, `ogg`, `opus`, `wav`, `flac`; it defaults to the input format.
 Video files (mp4, mov, mkv, webm) are accepted as input — the bot uses their audio track.
 
 ## Setup
@@ -39,19 +72,16 @@ python -m autoeditbot
 
 1. Create an application at <https://discord.com/developers/applications> and add a bot.
 2. Copy the bot token into `DISCORD_TOKEN` in `.env`.
-3. Invite it with the `bot` and `applications.commands` scopes and the *Send Messages* and
-   *Attach Files* permissions.
-4. Set `DEV_GUILD_ID` while developing: guild commands appear immediately, global ones can take
-   up to an hour to propagate.
-
-No privileged gateway intents are needed.
+3. **Enable the Message Content Intent** under Bot → Privileged Gateway Intents. Prefix commands
+   cannot work without it — the bot simply cannot see what people type.
+4. Invite it with the `bot` scope and the *Send Messages*, *Attach Files* and *Read Message
+   History* permissions.
 
 ### Configuration
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `DISCORD_TOKEN` | — | Bot token (required) |
-| `DEV_GUILD_ID` | — | Sync slash commands to one guild instantly |
 | `MAX_INPUT_MB` | `100` | Largest accepted upload |
 | `MAX_OUTPUT_MB` | `8` | Largest file the bot will try to send back; raise it for boosted servers |
 | `JOB_TIMEOUT_SECONDS` | `300` | Per-job ffmpeg timeout |
@@ -73,6 +103,6 @@ The ffmpeg-backed tests generate their own tone files and are skipped when ffmpe
 
 `autoeditbot/media/operations.py` holds one pure `*_args` builder per edit, so filter graphs are
 unit tested without touching ffmpeg, plus a thin coroutine that runs them.
-`autoeditbot/pipeline.py` is the shared command path: validate the attachment, download it into a
-per-job scratch directory, probe it, run the edit under a concurrency semaphore, then upload the
-result and delete the scratch directory.
+`autoeditbot/pipeline.py` is the shared command path: collect the attachments (from the message or
+the one it replies to), validate them, download into a per-job scratch directory, probe, run the
+edit under a concurrency semaphore, then upload the result and delete the scratch directory.

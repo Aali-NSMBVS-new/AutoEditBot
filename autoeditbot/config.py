@@ -13,7 +13,6 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     discord_token: str = Field(default="")
-    dev_guild_id: int | None = None
 
     max_input_mb: int = 100
     max_output_mb: int = 8

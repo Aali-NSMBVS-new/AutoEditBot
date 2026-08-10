@@ -81,6 +81,15 @@ async def test_fade_and_normalize_run(tone: Path, tmp_path: Path) -> None:
     assert normalized.stat().st_size > 0
 
 
+@pytest.mark.parametrize("suffix", [".wav", ".ogg", ".flac", ".mp3"])
+async def test_normalize_keeps_the_source_sample_rate(
+    tone: Path, tmp_path: Path, suffix: str
+) -> None:
+    out = tmp_path / f"normalized{suffix}"
+    await ops.normalize(tone, out, -16.0, sample_rate=44100)
+    assert (await probe(out)).sample_rate == 44100
+
+
 async def test_concat_sums_durations(tone: Path, tmp_path: Path) -> None:
     out = tmp_path / "joined.mp3"
     await ops.concat([tone, tone], out)
@@ -100,3 +109,43 @@ async def test_remove_silence_drops_the_gap(tone: Path, tmp_path: Path) -> None:
     )
     assert len(segments) == 2
     assert (await probe(out)).duration == pytest.approx(3.2, abs=0.4)
+
+
+@pytest.mark.parametrize(
+    ("name", "call"),
+    [
+        ("treble", lambda src, dst: ops.treble(src, dst, 8)),
+        ("bass", lambda src, dst: ops.bass(src, dst, 8)),
+        ("echo", lambda src, dst: ops.echo(src, dst, 350, 0.6)),
+        ("earrape", lambda src, dst: ops.earrape(src, dst, 30)),
+        ("pitch_factor", lambda src, dst: ops.shift_pitch_factor(src, dst, 1.5)),
+    ],
+)
+async def test_filters_produce_playable_audio(
+    tone: Path, tmp_path: Path, name: str, call: object
+) -> None:
+    out = tmp_path / f"{name}.mp3"
+    await call(tone, out)  # type: ignore[operator]
+    info = await probe(out)
+    assert info.has_audio
+    assert info.duration > 0
+
+
+async def test_pitch_factor_moves_the_pitch_and_the_duration(tone: Path, tmp_path: Path) -> None:
+    out = tmp_path / "chipmunk.wav"
+    await ops.shift_pitch_factor(tone, out, 2.0)
+    assert (await probe(out)).duration == pytest.approx(2.5, abs=0.2)
+
+
+async def test_pitch_transition_keeps_roughly_the_same_length(tone: Path, tmp_path: Path) -> None:
+    out = tmp_path / "slide.wav"
+    info = await probe(tone)
+    await ops.pitch_transition(tone, out, 1.0, 1.0, info.duration)
+    assert (await probe(out)).duration == pytest.approx(info.duration, abs=0.3)
+
+
+async def test_pitch_transition_upward_slide_shortens_the_track(tone: Path, tmp_path: Path) -> None:
+    out = tmp_path / "rising.wav"
+    info = await probe(tone)
+    await ops.pitch_transition(tone, out, 1.0, 2.0, info.duration)
+    assert (await probe(out)).duration < info.duration
