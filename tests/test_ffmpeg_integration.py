@@ -147,11 +147,26 @@ async def test_pitch_transition_keeps_roughly_the_same_length(tone: Path, tmp_pa
     assert (await probe(out)).duration == pytest.approx(info.duration, abs=0.3)
 
 
-async def test_pitch_transition_upward_slide_shortens_the_track(tone: Path, tmp_path: Path) -> None:
-    out = tmp_path / "rising.wav"
+@pytest.mark.parametrize(("start", "end"), [(1.0, 2.0), (1.0, 0.5), (0.5, 2.0)])
+async def test_pitch_transition_keeps_the_length_whichever_way_it_slides(
+    tone: Path, tmp_path: Path, start: float, end: float
+) -> None:
+    out = tmp_path / f"slide_{start}_{end}.wav"
     info = await probe(tone)
-    await ops.pitch_transition(tone, out, 1.0, 2.0, info.duration)
-    assert (await probe(out)).duration < info.duration
+    await ops.pitch_transition(tone, out, start, end, info.duration, info.sample_rate)
+    assert (await probe(out)).duration == pytest.approx(info.duration, abs=0.3)
+
+
+async def test_pitch_transition_still_sweeps_the_pitch(tone_48k: Path, tmp_path: Path) -> None:
+    """Length is preserved, but the two halves must still sit at different pitches."""
+    info = await probe(tone_48k)
+    slid = tmp_path / "sweep.wav"
+    await ops.pitch_transition(tone_48k, slid, 1.0, 2.0, info.duration, info.sample_rate)
+
+    first, second = tmp_path / "first.wav", tmp_path / "second.wav"
+    await ops.trim(slid, first, 0.5, 2.0)
+    await ops.trim(slid, second, info.duration - 2.0, info.duration - 0.5)
+    assert await measure_pitch(second) > await measure_pitch(first) * 1.5
 
 
 async def test_chain_runs_every_step_in_order(tone: Path, tmp_path: Path) -> None:
@@ -250,3 +265,12 @@ async def test_chain_pitch_steps_use_the_input_sample_rate(tone_48k: Path, tmp_p
         chain.parse_chain("pitch=0.5"), tone_48k, out, tmp_path, await probe(tone_48k)
     )
     assert await measure_pitch(out) == pytest.approx(220, rel=0.02)
+
+
+async def test_pitch_transition_length_is_exact_not_just_close(
+    tone_48k: Path, tmp_path: Path
+) -> None:
+    info = await probe(tone_48k)
+    out = tmp_path / "exact.wav"
+    await ops.pitch_transition(tone_48k, out, 0.5, 2.0, info.duration, info.sample_rate)
+    assert (await probe(out)).duration == pytest.approx(info.duration, abs=0.05)

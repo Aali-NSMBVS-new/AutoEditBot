@@ -159,7 +159,7 @@ def test_pitch_transition_interpolates_between_the_two_factors() -> None:
     assert rates == sorted(rates)
     assert rates[0] == ops.DEFAULT_SAMPLE_RATE
     assert rates[-1] == ops.DEFAULT_SAMPLE_RATE * 2
-    assert graph.count("atrim") == 5
+    assert graph.count("atrim=start=") == 5
     assert "concat=n=5:v=0:a=1[out]" in graph
 
 
@@ -167,9 +167,11 @@ def test_pitch_transition_slices_cover_the_whole_track() -> None:
     args = ops.pitch_transition_args(SOURCE, DEST, 1.0, 1.5, duration=10, steps=4)
     graph = args[args.index("-filter_complex") + 1]
     bounds = [float(value) for value in re.findall(r"atrim=start=([\d.]+)", graph)]
-    ends = [float(value) for value in re.findall(r":end=([\d.]+)", graph)]
+    ends = [float(value) for value in re.findall(r"atrim=start=[\d.]+:end=([\d.]+)", graph)]
     assert bounds == pytest.approx([0.0, 2.5, 5.0, 7.5])
     assert ends[-1] == pytest.approx(10.0)
+    # Each slice is padded and cut back to its own share so the total length is unchanged.
+    assert re.findall(r"apad,atrim=end=([\d.]+)", graph) == ["2.5000"] * 4
 
 
 def test_pitch_transition_rejects_a_zero_length_track() -> None:
@@ -228,3 +230,15 @@ def test_pitch_ops_resample_around_the_input_rate(sample_rate: int | None) -> No
     graph = transition[transition.index("-filter_complex") + 1]
     assert set(re.findall(r"asetrate=(\d+)", graph)) == {str(expected)}
     assert set(re.findall(r"aresample=(\d+)", graph)) == {str(expected)}
+
+
+def test_pitch_transition_undoes_the_tempo_change_of_every_slice() -> None:
+    """Each slice's atempo must cancel its asetrate, or the sweep drags the tempo with it."""
+    args = ops.pitch_transition_args(SOURCE, DEST, 0.5, 2.0, duration=8, steps=4, sample_rate=48000)
+    graph = args[args.index("-filter_complex") + 1]
+    for slice_chain in graph.split(";")[:-1]:
+        rate = int(re.search(r"asetrate=(\d+)", slice_chain).group(1))  # type: ignore[union-attr]
+        tempo = 1.0
+        for value in re.findall(r"atempo=([\d.]+)", slice_chain):
+            tempo *= float(value)
+        assert tempo == pytest.approx(48000 / rate, rel=1e-3)
