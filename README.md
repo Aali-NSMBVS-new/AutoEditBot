@@ -15,12 +15,30 @@ autoeditbot echo 350 0.6
 You can also reply to a message that has the audio attached instead of re-uploading it.
 `aeb help` lists everything; `aeb help <command>` explains one.
 
+## Chaining edits
+
+`edit` applies several steps in one pass, in the order you write them. Steps are separated by
+commas, arguments follow `=`, and steps taking more than one argument separate them with `;`:
+
+```
+aeb edit pitch=0.749,pitchtrans=1;1.498,reverse,normalize=-24,reverse,denoise=3.33,rev
+aeb edit trim=0:05;0:20,fadein=1,bass=6,format=wav
+```
+
+Every step below is available: `pitch`, `pitchtransition`/`pitchtrans`, `pitchsemitones`,
+`speed`/`preservedpitch`/`pp`, `volume`, `normalize`, `fade`, `fadein`, `fadeout`, `trim`,
+`reverse`/`rev`, `denoise`, `treble`, `bass`, `echo`, `earrape` and `removesilence`/`desilence`.
+Arguments are optional wherever the standalone command has a default. Add `format=wav` anywhere to
+choose the output format; intermediate steps stay lossless. Up to 12 steps per chain, and a step
+that fails tells you which position it was in.
+
 ## Commands
 
 ### Editing
 
 | Command | What it does |
 | --- | --- |
+| `edit <steps>` | Apply several steps in one go, see above |
 | `trim <start> <end> [format]` | Cut a section out (`ss`, `mm:ss` or `hh:mm:ss`) |
 | `speed <factor> [format]` — aliases `preservedpitch`, `pp` | Change tempo, pitch untouched |
 | `pitch <factor> [format]` | Tape-style pitch shift; speed follows the pitch |

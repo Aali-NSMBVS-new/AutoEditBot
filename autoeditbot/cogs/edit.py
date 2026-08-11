@@ -6,6 +6,7 @@ from pathlib import Path
 
 from discord.ext import commands
 
+from autoeditbot import chain
 from autoeditbot.converters import optional_format, output_suffix, required_format
 from autoeditbot.media import operations as ops
 from autoeditbot.media.ffmpeg import MediaInfo
@@ -17,11 +18,32 @@ def _first_name(ctx: commands.Context[commands.Bot]) -> str:
     return attachments[0].filename if attachments else "audio.mp3"
 
 
+EDIT_HELP = """Apply several edits in one go, in order.
+
+Steps are separated by commas, arguments come after `=`, and steps taking more than one
+argument separate them with `;`. Add `format=wav` anywhere to pick the output format.
+
+Example: `aeb edit pitch=0.749,pitchtrans=1;1.498,reverse,normalize=-24,denoise=3.33,rev`
+
+Steps: {steps}"""
+
+
 class EditCog(commands.Cog, name="Editing"):
     """Trimming, speed, pitch, loudness and format conversion."""
 
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
+
+    @commands.command(help=EDIT_HELP.format(steps=", ".join(chain.step_names())))
+    async def edit(self, ctx: commands.Context[commands.Bot], *, steps: str) -> None:
+        requested_format, chain_text = chain.split_format(steps)
+        parsed = chain.parse_chain(chain_text)
+
+        async def worker(paths: list[Path], destination: Path, info: MediaInfo) -> str | None:
+            await chain.run_chain(parsed, paths[0], destination, destination.parent, info)
+            return " → ".join(step.describe() for step in parsed)
+
+        await run_media_job(ctx, "edit", output_suffix(_first_name(ctx), requested_format), worker)
 
     @commands.command(help="Cut a section out: trim 0:10 0:25 [format]")
     async def trim(
