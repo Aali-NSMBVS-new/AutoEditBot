@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from autoeditbot.bot import PREFIXES, AutoEditBot
+from autoeditbot.bot import EXTENSIONS, PREFIXES, AutoEditBot
 from autoeditbot.config import Settings
 from autoeditbot.converters import output_suffix
 
@@ -50,7 +50,8 @@ ALIASES = {
 async def bot() -> Any:
     instance = AutoEditBot(Settings(discord_token="x"))
     await instance._async_setup_hook()  # type: ignore[attr-defined]
-    await instance.setup_hook()
+    for extension in EXTENSIONS:
+        await instance.load_extension(extension)
     try:
         yield instance
     finally:
@@ -78,6 +79,36 @@ async def test_edit_takes_the_whole_chain_as_one_argument(bot: AutoEditBot) -> N
     assert command is not None
     assert list(command.clean_params) == ["steps"]
     assert command.clean_params["steps"].kind.name == "KEYWORD_ONLY"
+
+
+async def test_leftover_slash_commands_are_synced_away(bot: AutoEditBot) -> None:
+    """Syncing an empty tree is what deletes the commands registered before the migration."""
+    synced = False
+
+    async def fetch_commands(**kwargs: Any) -> list[object]:
+        return [object()]
+
+    async def sync(**kwargs: Any) -> list[object]:
+        nonlocal synced
+        synced = True
+        return []
+
+    bot.tree.fetch_commands = fetch_commands  # type: ignore[method-assign]
+    bot.tree.sync = sync  # type: ignore[method-assign]
+    await bot.retire_slash_commands()
+    assert synced
+
+
+async def test_nothing_is_synced_when_discord_has_no_commands(bot: AutoEditBot) -> None:
+    async def fetch_commands(**kwargs: Any) -> list[object]:
+        return []
+
+    async def sync(**kwargs: Any) -> list[object]:
+        raise AssertionError("sync should not be called when there is nothing to remove")
+
+    bot.tree.fetch_commands = fetch_commands  # type: ignore[method-assign]
+    bot.tree.sync = sync  # type: ignore[method-assign]
+    await bot.retire_slash_commands()
 
 
 def test_both_prefixes_are_offered() -> None:

@@ -38,6 +38,18 @@ class AutoEditBot(commands.Bot):
     async def setup_hook(self) -> None:
         for extension in EXTENSIONS:
             await self.load_extension(extension)
+        await self.retire_slash_commands()
+
+    async def retire_slash_commands(self) -> None:
+        """Delete the slash commands left over from before the move to prefix commands.
+
+        The tree is empty now, so syncing it removes whatever Discord still has registered.
+        """
+        existing = await self.tree.fetch_commands()
+        if not existing:
+            return
+        await self.tree.sync()
+        log.info("Removed %d leftover slash commands", len(existing))
 
     async def on_ready(self) -> None:
         log.info("Logged in as %s, prefixes: %s", self.user, ", ".join(PREFIXES))

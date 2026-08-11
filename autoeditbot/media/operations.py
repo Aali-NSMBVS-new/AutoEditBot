@@ -109,6 +109,11 @@ def speed_args(source: Path, destination: Path, factor: float) -> list[str]:
     return _filter_args(source, destination, ",".join(atempo_chain(factor)))
 
 
+def rate_of(sample_rate: int | None) -> int:
+    """Resampling filters need the input's own rate, or they shift by the wrong ratio."""
+    return sample_rate or DEFAULT_SAMPLE_RATE
+
+
 def pitch_args(
     source: Path, destination: Path, semitones: float, sample_rate: int = DEFAULT_SAMPLE_RATE
 ) -> list[str]:
@@ -333,20 +338,38 @@ async def change_speed(source: Path, destination: Path, factor: float) -> Path:
     return destination
 
 
-async def shift_pitch(source: Path, destination: Path, semitones: float) -> Path:
-    await run_ffmpeg(pitch_args(source, destination, semitones))
+async def shift_pitch(
+    source: Path, destination: Path, semitones: float, sample_rate: int | None = None
+) -> Path:
+    await run_ffmpeg(pitch_args(source, destination, semitones, rate_of(sample_rate)))
     return destination
 
 
-async def shift_pitch_factor(source: Path, destination: Path, factor: float) -> Path:
-    await run_ffmpeg(pitch_factor_args(source, destination, factor))
+async def shift_pitch_factor(
+    source: Path, destination: Path, factor: float, sample_rate: int | None = None
+) -> Path:
+    await run_ffmpeg(pitch_factor_args(source, destination, factor, rate_of(sample_rate)))
     return destination
 
 
 async def pitch_transition(
-    source: Path, destination: Path, start_factor: float, end_factor: float, duration: float
+    source: Path,
+    destination: Path,
+    start_factor: float,
+    end_factor: float,
+    duration: float,
+    sample_rate: int | None = None,
 ) -> Path:
-    await run_ffmpeg(pitch_transition_args(source, destination, start_factor, end_factor, duration))
+    await run_ffmpeg(
+        pitch_transition_args(
+            source,
+            destination,
+            start_factor,
+            end_factor,
+            duration,
+            sample_rate=rate_of(sample_rate),
+        )
+    )
     return destination
 
 

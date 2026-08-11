@@ -90,7 +90,7 @@ class EditCog(commands.Cog, name="Editing"):
         format: str | None = optional_format(),
     ) -> None:
         async def worker(paths: list[Path], destination: Path, info: MediaInfo) -> str | None:
-            await ops.shift_pitch_factor(paths[0], destination, factor)
+            await ops.shift_pitch_factor(paths[0], destination, factor, info.sample_rate)
             return f"{factor:g}x pitch"
 
         await run_media_job(ctx, "pitch", output_suffix(_first_name(ctx), format), worker)
@@ -109,7 +109,7 @@ class EditCog(commands.Cog, name="Editing"):
     ) -> None:
         async def worker(paths: list[Path], destination: Path, info: MediaInfo) -> str | None:
             await ops.pitch_transition(
-                paths[0], destination, start_factor, end_factor, info.duration
+                paths[0], destination, start_factor, end_factor, info.duration, info.sample_rate
             )
             return f"{start_factor:g}x → {end_factor:g}x"
 
@@ -127,7 +127,7 @@ class EditCog(commands.Cog, name="Editing"):
         format: str | None = optional_format(),
     ) -> None:
         async def worker(paths: list[Path], destination: Path, info: MediaInfo) -> str | None:
-            await ops.shift_pitch(paths[0], destination, semitones)
+            await ops.shift_pitch(paths[0], destination, semitones, info.sample_rate)
             return f"{semitones:+g} semitones"
 
         await run_media_job(ctx, "pitch", output_suffix(_first_name(ctx), format), worker)
