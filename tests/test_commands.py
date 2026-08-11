@@ -11,6 +11,7 @@ from autoeditbot.config import Settings
 from autoeditbot.converters import output_suffix
 
 EXPECTED = {
+    "edit",
     "trim",
     "speed",
     "pitch",
@@ -69,6 +70,14 @@ async def test_aliases_point_at_the_right_commands(bot: AutoEditBot) -> None:
 
 async def test_no_slash_commands_are_registered(bot: AutoEditBot) -> None:
     assert bot.tree.get_commands() == []
+
+
+async def test_edit_takes_the_whole_chain_as_one_argument(bot: AutoEditBot) -> None:
+    """Without a keyword-only parameter the chain would be split on spaces."""
+    command = bot.get_command("edit")
+    assert command is not None
+    assert list(command.clean_params) == ["steps"]
+    assert command.clean_params["steps"].kind.name == "KEYWORD_ONLY"
 
 
 def test_both_prefixes_are_offered() -> None:

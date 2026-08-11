@@ -4,9 +4,11 @@ from pathlib import Path
 
 import pytest
 
+from autoeditbot import chain
 from autoeditbot.media import operations as ops
 from autoeditbot.media import silence
 from autoeditbot.media.ffmpeg import binaries_available, probe, run_ffmpeg
+from autoeditbot.media.operations import OperationError
 
 pytestmark = pytest.mark.skipif(not binaries_available(), reason="ffmpeg is not installed")
 
@@ -149,3 +151,42 @@ async def test_pitch_transition_upward_slide_shortens_the_track(tone: Path, tmp_
     info = await probe(tone)
     await ops.pitch_transition(tone, out, 1.0, 2.0, info.duration)
     assert (await probe(out)).duration < info.duration
+
+
+async def test_chain_runs_every_step_in_order(tone: Path, tmp_path: Path) -> None:
+    steps = chain.parse_chain(
+        "pitch=0.749,pitchtrans=1;1.498,reverse,normalize=-24,reverse,denoise=3.33,rev"
+    )
+    out = tmp_path / "chained.wav"
+    await chain.run_chain(steps, tone, out, tmp_path, await probe(tone))
+    info = await probe(out)
+    assert info.has_audio
+    assert info.duration > 0
+
+
+async def test_chain_of_two_reverses_returns_the_original_length(
+    tone: Path, tmp_path: Path
+) -> None:
+    out = tmp_path / "twice.wav"
+    source = await probe(tone)
+    await chain.run_chain(chain.parse_chain("reverse,rev"), tone, out, tmp_path, source)
+    assert (await probe(out)).duration == pytest.approx(source.duration, abs=0.1)
+
+
+async def test_chain_steps_see_the_length_left_by_the_previous_step(
+    tone: Path, tmp_path: Path
+) -> None:
+    """trim to 2s then fade 1s in and out: the fade must not be rejected as too long."""
+    out = tmp_path / "trimmed_fade.wav"
+    await chain.run_chain(
+        chain.parse_chain("trim=0;2,fade=1;1"), tone, out, tmp_path, await probe(tone)
+    )
+    assert (await probe(out)).duration == pytest.approx(2.0, abs=0.1)
+
+
+async def test_chain_reports_which_step_failed(tone: Path, tmp_path: Path) -> None:
+    out = tmp_path / "bad.wav"
+    with pytest.raises(OperationError, match=r"step 2 \(`fade=9;9`\)"):
+        await chain.run_chain(
+            chain.parse_chain("trim=0;2,fade=9;9"), tone, out, tmp_path, await probe(tone)
+        )
