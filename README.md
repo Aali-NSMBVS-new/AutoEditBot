@@ -42,7 +42,7 @@ that fails tells you which position it was in.
 | `trim <start> <end> [format]` | Cut a section out (`ss`, `mm:ss` or `hh:mm:ss`) |
 | `speed <factor> [format]` — aliases `preservedpitch`, `pp` | Change tempo, pitch untouched |
 | `pitch <factor> [format]` | Tape-style pitch shift; speed follows the pitch |
-| `pitchtransition <from> <to> [format]` — alias `pitchtrans` | Slide the pitch across the track |
+| `pitchtransition <from> <to> [format]` — alias `pitchtrans` | Slide the pitch across the track, length preserved |
 | `pitchsemitones <n> [format]` — alias `semitones` | Pitch shift in semitones, length preserved |
 | `volume <gain_db> [format]` | Apply a gain in decibels |
 | `normalize [target_lufs] [format]` | Loudness-normalise (EBU R128, default −16 LUFS) |

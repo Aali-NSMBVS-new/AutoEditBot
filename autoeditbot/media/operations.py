@@ -148,10 +148,12 @@ def pitch_transition_args(
     steps: int = 16,
     sample_rate: int = DEFAULT_SAMPLE_RATE,
 ) -> list[str]:
-    """Slide the pitch from one factor to another.
+    """Slide the pitch from one factor to another without changing the tempo.
 
     ffmpeg cannot ramp ``asetrate`` continuously, so the track is cut into ``steps`` slices,
-    each resampled at its own interpolated factor, then concatenated back together.
+    each resampled at its own interpolated factor, then concatenated back together. Each slice
+    also gets an ``atempo`` undoing the speed change its resample caused, so the sweep is
+    audible but the track keeps its original length.
     """
     for factor in (start_factor, end_factor):
         if not 0.25 <= factor <= 4:
@@ -167,9 +169,12 @@ def pitch_transition_args(
         progress = index / (steps - 1)
         factor = start_factor + (end_factor - start_factor) * progress
         start = index * slice_length
+        tempo = ",".join(atempo_chain(1 / factor))
         chains.append(
             f"[0:a]atrim=start={start:.4f}:end={start + slice_length:.4f},asetpts=PTS-STARTPTS,"
-            f"asetrate={int(sample_rate * factor)},aresample={sample_rate}[p{index}]"
+            f"asetrate={int(sample_rate * factor)},aresample={sample_rate},{tempo},"
+            # atempo loses a few ms per slice; pad and cut so every slice is exactly its share.
+            f"apad,atrim=end={slice_length:.4f},asetpts=PTS-STARTPTS[p{index}]"
         )
     labels = "".join(f"[p{index}]" for index in range(steps))
     chains.append(f"{labels}concat=n={steps}:v=0:a=1[out]")

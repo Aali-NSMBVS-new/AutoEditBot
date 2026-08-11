@@ -98,7 +98,7 @@ class EditCog(commands.Cog, name="Editing"):
     @commands.command(
         name="pitchtransition",
         aliases=["pitchtrans"],
-        help="Slide the pitch across the track: pitchtransition 1.0 1.6 [format]",
+        help="Slide the pitch across the track, length kept: pitchtransition 1.0 1.6 [format]",
     )
     async def pitch_transition(
         self,
