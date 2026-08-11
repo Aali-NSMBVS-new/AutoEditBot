@@ -1,5 +1,6 @@
 """End-to-end checks that actually shell out to ffmpeg."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -190,3 +191,62 @@ async def test_chain_reports_which_step_failed(tone: Path, tmp_path: Path) -> No
         await chain.run_chain(
             chain.parse_chain("trim=0;2,fade=9;9"), tone, out, tmp_path, await probe(tone)
         )
+
+
+@pytest.fixture
+async def tone_48k(tmp_path: Path) -> Path:
+    """Ten seconds of 440 Hz at 48 kHz, the rate Discord and YouTube audio normally use."""
+    path = tmp_path / "tone48.wav"
+    await run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=10",
+            "-ar",
+            "48000",
+            "-ac",
+            "1",
+            str(path),
+        ]
+    )
+    return path
+
+
+async def measure_pitch(path: Path) -> float:
+    """Dominant frequency, read off ffmpeg's zero-crossing rate for a pure tone."""
+    log = await run_ffmpeg(["-i", str(path), "-af", "astats=metadata=1:reset=0", "-f", "null", "-"])
+    crossings = float(re.search(r"Zero crossings rate:\s*([\d.]+)", log).group(1))  # type: ignore[union-attr]
+    info = await probe(path)
+    return crossings * (info.sample_rate or 0) / 2
+
+
+async def test_pitch_uses_the_input_sample_rate(tone_48k: Path, tmp_path: Path) -> None:
+    info = await probe(tone_48k)
+    out = tmp_path / "halved.wav"
+    await ops.shift_pitch_factor(tone_48k, out, 0.5, info.sample_rate)
+    assert await measure_pitch(out) == pytest.approx(220, rel=0.02)
+    assert (await probe(out)).duration == pytest.approx(20.0, abs=0.2)
+
+
+async def test_pitch_semitones_uses_the_input_sample_rate(tone_48k: Path, tmp_path: Path) -> None:
+    info = await probe(tone_48k)
+    out = tmp_path / "octave_down.wav"
+    await ops.shift_pitch(tone_48k, out, -12, info.sample_rate)
+    assert await measure_pitch(out) == pytest.approx(220, rel=0.02)
+    assert (await probe(out)).duration == pytest.approx(info.duration, abs=0.2)
+
+
+async def test_pitch_at_the_wrong_rate_would_be_audibly_off(tone_48k: Path, tmp_path: Path) -> None:
+    """Guards the regression itself: 44.1k maths on 48k audio lands ~8% flat."""
+    out = tmp_path / "wrong.wav"
+    await ops.shift_pitch_factor(tone_48k, out, 0.5, 44100)
+    assert await measure_pitch(out) < 210
+
+
+async def test_chain_pitch_steps_use_the_input_sample_rate(tone_48k: Path, tmp_path: Path) -> None:
+    out = tmp_path / "chain48.wav"
+    await chain.run_chain(
+        chain.parse_chain("pitch=0.5"), tone_48k, out, tmp_path, await probe(tone_48k)
+    )
+    assert await measure_pitch(out) == pytest.approx(220, rel=0.02)

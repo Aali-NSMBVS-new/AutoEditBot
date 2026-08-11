@@ -59,17 +59,19 @@ class ParsedStep:
 
 
 async def _pitch(source: Path, destination: Path, info: MediaInfo, values: list[float]) -> None:
-    await ops.shift_pitch_factor(source, destination, values[0])
+    await ops.shift_pitch_factor(source, destination, values[0], info.sample_rate)
 
 
 async def _pitch_transition(
     source: Path, destination: Path, info: MediaInfo, values: list[float]
 ) -> None:
-    await ops.pitch_transition(source, destination, values[0], values[1], info.duration)
+    await ops.pitch_transition(
+        source, destination, values[0], values[1], info.duration, info.sample_rate
+    )
 
 
 async def _semitones(source: Path, destination: Path, info: MediaInfo, values: list[float]) -> None:
-    await ops.shift_pitch(source, destination, values[0])
+    await ops.shift_pitch(source, destination, values[0], info.sample_rate)
 
 
 async def _speed(source: Path, destination: Path, info: MediaInfo, values: list[float]) -> None:

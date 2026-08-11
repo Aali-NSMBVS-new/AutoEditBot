@@ -214,3 +214,17 @@ def test_earrape_gains_then_crushes() -> None:
 def test_earrape_rejects_gain_outside_the_band(gain: float) -> None:
     with pytest.raises(ops.OperationError):
         ops.earrape_args(SOURCE, DEST, gain)
+
+
+@pytest.mark.parametrize("sample_rate", [None, 48000])
+def test_pitch_ops_resample_around_the_input_rate(sample_rate: int | None) -> None:
+    """A ratio built against the wrong rate shifts by the wrong amount, see rate_of()."""
+    expected = ops.rate_of(sample_rate)
+    factor_args = ops.pitch_factor_args(SOURCE, DEST, 2.0, expected)
+    assert f"asetrate={expected * 2}" in factor_args[factor_args.index("-af") + 1]
+    assert f"aresample={expected}" in factor_args[factor_args.index("-af") + 1]
+
+    transition = ops.pitch_transition_args(SOURCE, DEST, 1.0, 1.0, 4, sample_rate=expected)
+    graph = transition[transition.index("-filter_complex") + 1]
+    assert set(re.findall(r"asetrate=(\d+)", graph)) == {str(expected)}
+    assert set(re.findall(r"aresample=(\d+)", graph)) == {str(expected)}
